@@ -140,7 +140,7 @@ Future<void> openUri(BuildContext c, Uri u) async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   prefs = await SharedPreferences.getInstance();
-  themeMode.value = ThemeMode.values[prefs.getInt('theme') ?? 0];
+  themeMode.value = ThemeMode.values[prefs.getInt('theme') ?? 2];
   await Api.refresh();
   runApp(ValueListenableBuilder(
     valueListenable: themeMode,
@@ -158,13 +158,150 @@ Future<void> main() async {
   ));
 }
 
-ThemeData appTheme(Brightness b) => ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0F6E8C), brightness: b),
-      inputDecorationTheme: const InputDecorationTheme(
-          filled: true,
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.all(Radius.circular(14)), borderSide: BorderSide.none)),
+const goldLight = Color(0xFFE8CC85), green = Color(0xFF21603F), greenLine = Color(0xFF3F9C6E);
+
+ThemeData appTheme(Brightness b) {
+  final dark = b == Brightness.dark;
+  final bg = Color(dark ? 0xFF0C0E14 : 0xFFF6F5F1);
+  final card = Color(dark ? 0xFF161A24 : 0xFFFFFFFF);
+  final line = Color(dark ? 0xFF2C3342 : 0xFFDDD9CF);
+  final text = Color(dark ? 0xFFE6E8EE : 0xFF1B1F2A);
+  final muted = Color(dark ? 0xFF8A93A6 : 0xFF5F6675);
+  final gold = dark ? goldLight : const Color(0xFF8C6A14);
+  OutlineInputBorder field(Color c) =>
+      OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: c));
+  RoundedRectangleBorder round(double r, [Color? c]) => RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(r), side: c == null ? BorderSide.none : BorderSide(color: c));
+  return ThemeData(
+    colorScheme: ColorScheme.fromSeed(seedColor: green, brightness: b).copyWith(
+        primary: gold, onPrimary: bg, tertiary: gold,
+        primaryContainer: green, onPrimaryContainer: Colors.white,
+        secondaryContainer: green, onSecondaryContainer: Colors.white,
+        surface: bg, onSurface: text, onSurfaceVariant: muted, outline: line, outlineVariant: line,
+        surfaceContainer: card, surfaceContainerHigh: card, surfaceContainerHighest: card),
+    scaffoldBackgroundColor: bg,
+    appBarTheme: AppBarTheme(
+        backgroundColor: bg,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        titleTextStyle: TextStyle(color: gold, fontSize: 24, fontWeight: FontWeight.bold)),
+    cardTheme: CardThemeData(color: card, elevation: 0, clipBehavior: Clip.antiAlias, shape: round(18, line)),
+    inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: card, contentPadding: const EdgeInsets.all(18),
+        border: field(line), enabledBorder: field(line), focusedBorder: field(gold)),
+    chipTheme: ChipThemeData(
+        backgroundColor: card,
+        selectedColor: green,
+        checkmarkColor: Colors.white,
+        shape: round(12),
+        side: WidgetStateBorderSide.resolveWith(
+            (s) => BorderSide(color: s.contains(WidgetState.selected) ? greenLine : line)),
+        labelStyle: TextStyle(
+            color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : muted))),
+    navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: card,
+        indicatorColor: Colors.transparent,
+        iconTheme: WidgetStateProperty.resolveWith(
+            (s) => IconThemeData(color: s.contains(WidgetState.selected) ? gold : muted))),
+    floatingActionButtonTheme:
+        FloatingActionButtonThemeData(backgroundColor: green, foregroundColor: Colors.white, shape: round(20)),
+    filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+            backgroundColor: green, foregroundColor: Colors.white,
+            minimumSize: const Size(64, 52), shape: round(16))),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+            minimumSize: const Size(64, 52), side: BorderSide(color: line), shape: round(16))),
+    listTileTheme: ListTileThemeData(iconColor: gold),
+  );
+}
+
+class JobCard extends StatelessWidget {
+  final Map job;
+  final VoidCallback onTap;
+  const JobCard(this.job, this.onTap, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(job['title'], style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold))),
+              if (Api.favs.contains(job['id'])) Icon(Icons.bookmark, color: c.tertiary),
+            ]),
+            const SizedBox(height: 6),
+            Text('${job['city']} | ${job['category']}', style: TextStyle(color: c.onSurfaceVariant)),
+            const SizedBox(height: 10),
+            Text(salaryText(job), style: TextStyle(color: c.tertiary, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            Row(children: [
+              Icon(job['trust'] == 1 ? Icons.info_outline : Icons.verified, size: 18, color: trustColors[job['trust']]),
+              const SizedBox(width: 6),
+              Text(trustLabels[job['trust']]!),
+            ]),
+          ]),
+        ),
+      ),
     );
+  }
+}
+
+class EmptyState extends StatelessWidget {
+  final String text;
+  const EmptyState(this.text, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+      child: Column(children: [
+        CustomPaint(
+            size: const Size(200, 170),
+            painter: BriefcasePainter(c.onSurfaceVariant, c.surfaceContainer, c.surface, c.tertiary)),
+        const SizedBox(height: 24),
+        Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 17)),
+      ]),
+    );
+  }
+}
+
+class BriefcasePainter extends CustomPainter {
+  final Color line, fill, bg, gold;
+  BriefcasePainter(this.line, this.fill, this.bg, this.gold);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    Paint stroke(Color c, [double w = 4]) => Paint()
+      ..color = c
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..strokeCap = StrokeCap.round;
+    final filled = Paint()..color = fill;
+    const r = Radius.circular(10);
+    canvas.drawRRect(RRect.fromLTRBR(58, 12, 126, 48, r), stroke(line, 6));
+    final body = RRect.fromLTRBR(16, 36, 168, 148, r);
+    canvas.drawRRect(body, filled);
+    canvas.drawRRect(body, stroke(line));
+    canvas.drawPath(Path()..moveTo(16, 72)..lineTo(92, 94)..lineTo(168, 72), stroke(line));
+    canvas.drawRRect(RRect.fromLTRBR(82, 82, 102, 108, const Radius.circular(4)), stroke(gold));
+    const lens = Offset(150, 122);
+    canvas.drawCircle(lens, 36, Paint()..color = bg);
+    canvas.drawCircle(lens, 28, filled);
+    canvas.drawCircle(lens, 28, stroke(line, 6));
+    canvas.drawArc(Rect.fromCircle(center: lens, radius: 17), -1.5, 1.4, false, stroke(gold));
+    canvas.drawLine(const Offset(171, 143), const Offset(190, 162), stroke(line, 11));
+  }
+
+  @override
+  bool shouldRepaint(BriefcasePainter old) => old.line != line;
+}
 
 void setTheme(ThemeMode m) {
   themeMode.value = m;
@@ -207,19 +344,8 @@ class _ShellState extends State<Shell> {
   Widget jobList(List list, String empty) => RefreshIndicator(
         onRefresh: load,
         child: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 96), children: [
-          if (list.isEmpty) Padding(padding: const EdgeInsets.all(40), child: Text(empty, textAlign: TextAlign.center)),
-          for (final j in list)
-            Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                title: Text(j['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('${j['city']} | ${j['category']}\n${salaryText(j)}\n${trustLabels[j['trust']]}'),
-                leading: Icon(j['trust'] == 1 ? Icons.work_outline : Icons.verified, color: trustColors[j['trust']]),
-                trailing: Api.favs.contains(j['id']) ? const Icon(Icons.bookmark) : null,
-                onTap: () => open(DetailPage(j)),
-              ),
-            ),
+          if (list.isEmpty) EmptyState(empty),
+          for (final j in list) JobCard(j, () => open(DetailPage(j))),
         ]),
       );
 
@@ -272,6 +398,124 @@ class _ShellState extends State<Shell> {
       body = const Center(child: CircularProgressIndicator());
     } else if (tab == 1) {
       body = jobList(jobs!.where((j) => Api.favs.contains(j['id'])).toList(),
+          Api.user == null ? 'برای ذخیره کارها وارد حساب شوید' : 'هنوز کاری ذخیره نکرده‌اید');
+    } else {
+      body = home();
+    }
+    return Scaffold(
+      appBar: AppBar(title: Text(const ['کاریابی', 'علاقه‌مندی‌ها', 'حساب من'][tab]), actions: [
+        IconButton(
+            tooltip: 'تغییر تم',
+            icon: Icon(dark ? Icons.light_mode : Icons.dark_mode),
+            onPressed: () => setTheme(dark ? ThemeMode.light : ThemeMode.dark)),
+      ]),
+      body: body,
+      floatingActionButton: Api.admin && tab == 0
+          ? FloatingActionButton.extended(
+              onPressed: () => open(const JobForm()), icon: const Icon(Icons.add, color: goldLight), label: const Text('افزودن کار'))
+          : null,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab,
+        onDestinationSelected: (i) => setState(() => tab = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.work_outline), label: 'کارها'),
+          NavigationDestination(icon: Icon(Icons.bookmark_border), label: 'علاقه‌مندی‌ها'),
+          NavigationDestination(icon: Icon(Icons.person_outline), label: 'حساب من'),
+        ],
+      ),
+    );
+  }
+}
+
+class AccountTab extends StatefulWidget {
+  final VoidCallback onChanged;
+  const AccountTab({super.key, required this.onChanged});
+  @override
+  State<AccountTab> createState() => _AccountTabState();
+}
+
+class _AccountTabState extends State<AccountTab> {
+  final name = TextEditingController(), email = TextEditingController(), pass = TextEditingController();
+  bool register = false, busy = false;
+
+  Future<void> submit() async {
+    setState(() => busy = true);
+    try {
+      register
+          ? await Api.signUp(name.text.trim(), email.text.trim(), pass.text)
+          : await Api.signIn(email.text.trim(), pass.text);
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) toast(context, e);
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Widget field(TextEditingController c, String label, {bool secret = false, bool ltr = true}) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+            controller: c,
+            obscureText: secret,
+            textDirection: ltr ? TextDirection.ltr : null,
+            decoration: InputDecoration(labelText: label)),
+      );
+
+  @override
+  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(20), children: [
+        if (Api.user != null) ...[
+          const CircleAvatar(radius: 36, child: Icon(Icons.person, size: 36)),
+          const SizedBox(height: 12),
+          Text(Api.user!['user_metadata']?['name'] ?? (Api.admin ? 'مدیر' : 'کاربر'), textAlign: TextAlign.center),
+          Text(Api.user!['email'] ?? '', textAlign: TextAlign.center),
+          Text('کارهای ذخیره‌شده: ${Api.favs.length}', textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          OutlinedButton(
+              onPressed: () async {
+                await Api.logout();
+                widget.onChanged();
+              },
+              child: const Text('خروج از حساب')),
+        ] else ...[
+          if (register) field(name, 'نام', ltr: false),
+          field(email, 'ایمیل'),
+          field(pass, 'رمز عبور (حداقل ۶ حرف)', secret: true),
+          FilledButton(onPressed: busy ? null : submit, child: Text(register ? 'ثبت‌نام' : 'ورود')),
+          TextButton(
+              onPressed: () => setState(() => register = !register),
+              child: Text(register ? 'حساب دارم، ورود' : 'حساب ندارم، ثبت‌نام')),
+        ],
+        const Divider(height: 40),
+        const Text('ظاهر برنامه'),
+        const SizedBox(height: 8),
+        SegmentedButton<ThemeMode>(
+          segments: const [
+            ButtonSegment(value: ThemeMode.system, label: Text('خودکار')),
+            ButtonSegment(value: ThemeMode.light, label: Text('روشن')),
+            ButtonSegment(value: ThemeMode.dark, label: Text('تاریک')),
+          ],
+          selected: {themeMode.value},
+          onSelectionChanged: (s) => setState(() => setTheme(s.first)),
+        ),
+      ]);
+}
+
+class DetailPage extends StatefulWidget {
+  final Map job;
+  const DetailPage(this.job, {super.key});
+  @override
+  State<DetailPage> createState() => _DetailPageState();
+}
+
+class _DetailPageState extends State<DetailPage> {
+  Map get job => widget.job;
+
+  Future<void> fav() async {
+    if (Api.user == null) {
+      toast(context, 'اول وارد حساب شوید');
+      return;
+    }
+    try {
+      await Api.toggleFav(job['id']);= jobList(jobs!.where((j) => Api.favs.contains(j['id'])).toList(),
           Api.user == null ? 'برای ذخیره کارها وارد حساب شوید' : 'هنوز کاری ذخیره نکرده‌اید');
     } else {
       body = home();
