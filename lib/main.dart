@@ -515,6 +515,282 @@ class _DetailPageState extends State<DetailPage> {
       return;
     }
     try {
+      await Api.toggleFav(job['id']);dBox(height: 6),
+            Row(children: [
+              Icon(job['trust'] == 1 ? Icons.info_outline : Icons.verified, size: 18, color: trustColors[job['trust']]),
+              const SizedBox(width: 6),
+              Text(trustLabels[job['trust']]!),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class EmptyState extends StatelessWidget {
+  final String text;
+  const EmptyState(this.text, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+      child: Column(children: [
+        CustomPaint(
+            size: const Size(200, 170),
+            painter: BriefcasePainter(c.onSurfaceVariant, c.surfaceContainer, c.surface, c.tertiary)),
+        const SizedBox(height: 24),
+        Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 17)),
+      ]),
+    );
+  }
+}
+
+class BriefcasePainter extends CustomPainter {
+  final Color line, fill, bg, gold;
+  BriefcasePainter(this.line, this.fill, this.bg, this.gold);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    Paint stroke(Color c, [double w = 4]) => Paint()
+      ..color = c
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..strokeCap = StrokeCap.round;
+    final filled = Paint()..color = fill;
+    const r = Radius.circular(10);
+    canvas.drawRRect(RRect.fromLTRBR(58, 12, 126, 48, r), stroke(line, 6));
+    final body = RRect.fromLTRBR(16, 36, 168, 148, r);
+    canvas.drawRRect(body, filled);
+    canvas.drawRRect(body, stroke(line));
+    canvas.drawPath(Path()..moveTo(16, 72)..lineTo(92, 94)..lineTo(168, 72), stroke(line));
+    canvas.drawRRect(RRect.fromLTRBR(82, 82, 102, 108, const Radius.circular(4)), stroke(gold));
+    const lens = Offset(150, 122);
+    canvas.drawCircle(lens, 36, Paint()..color = bg);
+    canvas.drawCircle(lens, 28, filled);
+    canvas.drawCircle(lens, 28, stroke(line, 6));
+    canvas.drawArc(Rect.fromCircle(center: lens, radius: 17), -1.5, 1.4, false, stroke(gold));
+    canvas.drawLine(const Offset(171, 143), const Offset(190, 162), stroke(line, 11));
+  }
+
+  @override
+  bool shouldRepaint(BriefcasePainter old) => old.line != line;
+}
+
+void setTheme(ThemeMode m) {
+  themeMode.value = m;
+  prefs.setInt('theme', m.index);
+}
+
+class Shell extends StatefulWidget {
+  const Shell({super.key});
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
+  int tab = 0;
+  List? jobs;
+  bool failed = false, trusted = false, bySalary = false;
+  String query = '';
+  String? category;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final data = await Api.jobs();
+      if (mounted) setState(() { jobs = data; failed = false; });
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  Future<void> open(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    if (mounted) load();
+  }
+
+  Widget jobList(List list, String empty) => RefreshIndicator(
+        onRefresh: load,
+        child: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 96), children: [
+          if (list.isEmpty) EmptyState(empty),
+          for (final j in list) JobCard(j, () => open(DetailPage(j))),
+        ]),
+      );
+
+  Widget home() {
+    final list = jobs!
+        .where((j) =>
+            (!trusted || j['trust'] > 1) &&
+            (category == null || j['category'] == category) &&
+            '${j['title']} ${j['city']} ${j['description']}'.toLowerCase().contains(query.toLowerCase()))
+        .toList();
+    if (bySalary) {
+      list.sort((a, b) => ((b['salary_max'] ?? b['salary_min'] ?? 0) as int)
+          .compareTo((a['salary_max'] ?? a['salary_min'] ?? 0) as int));
+    }
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.all(12),
+        child: TextFormField(
+          initialValue: query,
+          onChanged: (v) => setState(() => query = v),
+          decoration: const InputDecoration(hintText: 'جستجوی شغل یا شهر', prefixIcon: Icon(Icons.search)),
+        ),
+      ),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(children: [
+          FilterChip(label: const Text('فقط مطمئن'), selected: trusted, onSelected: (v) => setState(() => trusted = v)),
+          const SizedBox(width: 8),
+          FilterChip(label: const Text('بیشترین حقوق'), selected: bySalary, onSelected: (v) => setState(() => bySalary = v)),
+          for (final c in categories) ...[
+            const SizedBox(width: 8),
+            ChoiceChip(label: Text(c), selected: category == c, onSelected: (v) => setState(() => category = v ? c : null)),
+          ]
+        ]),
+      ),
+      Expanded(child: jobList(list, 'کاری پیدا نشد')),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    Widget body;
+    if (tab == 2) {
+      body = AccountTab(onChanged: () => setState(() {}));
+    } else if (failed) {
+      body = Center(child: FilledButton(onPressed: load, child: const Text('خطا در اتصال. تلاش دوباره')));
+    } else if (jobs == null) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (tab == 1) {
+      body = jobList(jobs!.where((j) => Api.favs.contains(j['id'])).toList(),
+          Api.user == null ? 'برای ذخیره کارها وارد حساب شوید' : 'هنوز کاری ذخیره نکرده‌اید');
+    } else {
+      body = home();
+    }
+    return Scaffold(
+      appBar: AppBar(title: Text(const ['کاریابی', 'علاقه‌مندی‌ها', 'حساب من'][tab]), actions: [
+        IconButton(
+            tooltip: 'تغییر تم',
+            icon: Icon(dark ? Icons.light_mode : Icons.dark_mode),
+            onPressed: () => setTheme(dark ? ThemeMode.light : ThemeMode.dark)),
+      ]),
+      body: body,
+      floatingActionButton: Api.admin && tab == 0
+          ? FloatingActionButton.extended(
+              onPressed: () => open(const JobForm()), icon: const Icon(Icons.add, color: goldLight), label: const Text('افزودن کار'))
+          : null,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab,
+        onDestinationSelected: (i) => setState(() => tab = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.work_outline), label: 'کارها'),
+          NavigationDestination(icon: Icon(Icons.bookmark_border), label: 'علاقه‌مندی‌ها'),
+          NavigationDestination(icon: Icon(Icons.person_outline), label: 'حساب من'),
+        ],
+      ),
+    );
+  }
+}
+
+class AccountTab extends StatefulWidget {
+  final VoidCallback onChanged;
+  const AccountTab({super.key, required this.onChanged});
+  @override
+  State<AccountTab> createState() => _AccountTabState();
+}
+
+class _AccountTabState extends State<AccountTab> {
+  final name = TextEditingController(), email = TextEditingController(), pass = TextEditingController();
+  bool register = false, busy = false;
+
+  Future<void> submit() async {
+    setState(() => busy = true);
+    try {
+      register
+          ? await Api.signUp(name.text.trim(), email.text.trim(), pass.text)
+          : await Api.signIn(email.text.trim(), pass.text);
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) toast(context, e);
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Widget field(TextEditingController c, String label, {bool secret = false, bool ltr = true}) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+            controller: c,
+            obscureText: secret,
+            textDirection: ltr ? TextDirection.ltr : null,
+            decoration: InputDecoration(labelText: label)),
+      );
+
+  @override
+  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(20), children: [
+        if (Api.user != null) ...[
+          const CircleAvatar(radius: 36, child: Icon(Icons.person, size: 36)),
+          const SizedBox(height: 12),
+          Text(Api.user!['user_metadata']?['name'] ?? (Api.admin ? 'مدیر' : 'کاربر'), textAlign: TextAlign.center),
+          Text(Api.user!['email'] ?? '', textAlign: TextAlign.center),
+          Text('کارهای ذخیره‌شده: ${Api.favs.length}', textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          OutlinedButton(
+              onPressed: () async {
+                await Api.logout();
+                widget.onChanged();
+              },
+              child: const Text('خروج از حساب')),
+        ] else ...[
+          if (register) field(name, 'نام', ltr: false),
+          field(email, 'ایمیل'),
+          field(pass, 'رمز عبور (حداقل ۶ حرف)', secret: true),
+          FilledButton(onPressed: busy ? null : submit, child: Text(register ? 'ثبت‌نام' : 'ورود')),
+          TextButton(
+              onPressed: () => setState(() => register = !register),
+              child: Text(register ? 'حساب دارم، ورود' : 'حساب ندارم، ثبت‌نام')),
+        ],
+        const Divider(height: 40),
+        const Text('ظاهر برنامه'),
+        const SizedBox(height: 8),
+        SegmentedButton<ThemeMode>(
+          segments: const [
+            ButtonSegment(value: ThemeMode.system, label: Text('خودکار')),
+            ButtonSegment(value: ThemeMode.light, label: Text('روشن')),
+            ButtonSegment(value: ThemeMode.dark, label: Text('تاریک')),
+          ],
+          selected: {themeMode.value},
+          onSelectionChanged: (s) => setState(() => setTheme(s.first)),
+        ),
+      ]);
+}
+
+class DetailPage extends StatefulWidget {
+  final Map job;
+  const DetailPage(this.job, {super.key});
+  @override
+  State<DetailPage> createState() => _DetailPageState();
+}
+
+class _DetailPageState extends State<DetailPage> {
+  Map get job => widget.job;
+
+  Future<void> fav() async {
+    if (Api.user == null) {
+      toast(context, 'اول وارد حساب شوید');
+      return;
+    }
+    try {
       await Api.toggleFav(job['id']);= jobList(jobs!.where((j) => Api.favs.contains(j['id'])).toList(),
           Api.user == null ? 'برای ذخیره کارها وارد حساب شوید' : 'هنوز کاری ذخیره نکرده‌اید');
     } else {
