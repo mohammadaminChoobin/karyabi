@@ -1,6 +1,6 @@
 name: karyabi
 publish_to: none
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.6.0
@@ -11,8 +11,8 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   http: ^1.2.0
-  shared_preferences: ^2.3.2
   url_launcher: ^6.3.0
+  shared_preferences: ^2.3.0
 
 flutter:
   uses-material-design: true
