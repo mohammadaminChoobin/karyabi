@@ -175,6 +175,19 @@ Future<void> main() async {
       themeMode: mode,
       theme: appTheme(Brightness.light),
       darkTheme: appTheme(Brightness.dark),
+      builder: (context, child) {
+        final theme = Theme.of(context);
+        final bg = theme.scaffoldBackgroundColor;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            systemNavigationBarColor: bg,
+            systemNavigationBarContrastEnforced: false,
+            systemNavigationBarIconBrightness:
+                theme.brightness == Brightness.dark ? Brightness.light : Brightness.dark,
+          ),
+          child: ColoredBox(color: bg, child: SafeArea(top: false, child: child!)),
+        );
+      },
       home: const Shell(),
     ),
   ));
@@ -195,6 +208,7 @@ ThemeData appTheme(Brightness b) {
   RoundedRectangleBorder round(double r, [Color? c]) => RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(r), side: c == null ? BorderSide.none : BorderSide(color: c));
   return ThemeData(
+    fontFamily: 'Vazirmatn',
     colorScheme: ColorScheme.fromSeed(seedColor: green, brightness: b).copyWith(
         primary: gold, onPrimary: bg, tertiary: gold,
         primaryContainer: green, onPrimaryContainer: Colors.white,
@@ -206,7 +220,7 @@ ThemeData appTheme(Brightness b) {
         backgroundColor: bg,
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
-        titleTextStyle: TextStyle(color: gold, fontSize: 24, fontWeight: FontWeight.bold)),
+        titleTextStyle: TextStyle(fontFamily: 'Vazirmatn', color: gold, fontSize: 24, fontWeight: FontWeight.bold)),
     cardTheme: CardThemeData(color: card, elevation: 0, clipBehavior: Clip.antiAlias, shape: round(18, line)),
     inputDecorationTheme: InputDecorationTheme(
         filled: true, fillColor: card, contentPadding: const EdgeInsets.all(18),
@@ -219,6 +233,7 @@ ThemeData appTheme(Brightness b) {
         side: WidgetStateBorderSide.resolveWith(
             (s) => BorderSide(color: s.contains(WidgetState.selected) ? greenLine : line)),
         labelStyle: TextStyle(
+            fontFamily: 'Vazirmatn',
             color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : muted))),
     navigationBarTheme: NavigationBarThemeData(
         backgroundColor: card,
