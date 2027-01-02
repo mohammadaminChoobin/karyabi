@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,6 +20,12 @@ class Api {
   static Map? user;
   static bool admin = false;
   static Set<int> favs = {};
+  static Set<String> called = {};
+
+  static void markCalled(int id) {
+    called.add('$id');
+    prefs.setStringList('called', called.toList());
+  }
 
   static Future<dynamic> send(String method, String path, [Object? body, bool retry = true]) async {
     final req = http.Request(method, Uri.parse('$supabaseUrl$path'));
@@ -129,6 +136,20 @@ String hoursText(Map j) => j['work_from'] != '' && j['work_to'] != ''
     ? '${j['work_from']} تا ${j['work_to']}'
     : ((j['hours'] ?? '') == '' ? 'توافقی' : j['hours']);
 
+String ago(String iso) {
+  final d = DateTime.now().difference(DateTime.parse(iso)).inDays;
+  return d <= 0 ? 'جدید: امروز' : '$d روز پیش';
+}
+
+Future<bool> confirm(BuildContext context, String title) async =>
+    await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(title: Text(title), actions: [
+              TextButton(onPressed: () => Navigator.pop(c), child: const Text('انصراف')),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حذف')),
+            ])) ==
+    true;
+
 Future<void> openUri(BuildContext c, Uri u) async {
   try {
     if (!await launchUrl(u, mode: LaunchMode.externalApplication)) throw 'x';
@@ -141,6 +162,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   prefs = await SharedPreferences.getInstance();
   themeMode.value = ThemeMode.values[prefs.getInt('theme') ?? 2];
+  Api.called = (prefs.getStringList('called') ?? []).toSet();
   await Api.refresh();
   runApp(ValueListenableBuilder(
     valueListenable: themeMode,
@@ -162,12 +184,12 @@ const goldLight = Color(0xFFE8CC85), green = Color(0xFF21603F), greenLine = Colo
 
 ThemeData appTheme(Brightness b) {
   final dark = b == Brightness.dark;
-  final bg = Color(dark ? 0xFF0C0E14 : 0xFFF6F5F1);
-  final card = Color(dark ? 0xFF161A24 : 0xFFFFFFFF);
-  final line = Color(dark ? 0xFF2C3342 : 0xFFDDD9CF);
-  final text = Color(dark ? 0xFFE6E8EE : 0xFF1B1F2A);
-  final muted = Color(dark ? 0xFF8A93A6 : 0xFF5F6675);
-  final gold = dark ? goldLight : const Color(0xFF8C6A14);
+  final bg = Color(dark ? 0xFF0C0E14 : 0xFFE6DFD0);
+  final card = Color(dark ? 0xFF161A24 : 0xFFF2ECDF);
+  final line = Color(dark ? 0xFF2C3342 : 0xFFCCBFA4);
+  final text = Color(dark ? 0xFFE6E8EE : 0xFF1D302A);
+  final muted = Color(dark ? 0xFF8A93A6 : 0xFF55665F);
+  final gold = dark ? goldLight : const Color(0xFF8A5608);
   OutlineInputBorder field(Color c) =>
       OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: c));
   RoundedRectangleBorder round(double r, [Color? c]) => RoundedRectangleBorder(
@@ -244,6 +266,9 @@ class JobCard extends StatelessWidget {
               Icon(job['trust'] == 1 ? Icons.info_outline : Icons.verified, size: 18, color: trustColors[job['trust']]),
               const SizedBox(width: 6),
               Text(trustLabels[job['trust']]!),
+              const Spacer(),
+              Text(Api.called.contains('${job['id']}') ? 'تماس گرفته‌اید' : ago(job['created_at']),
+                  style: TextStyle(color: c.onSurfaceVariant, fontSize: 12)),
             ]),
           ]),
         ),
@@ -329,7 +354,7 @@ class _ShellState extends State<Shell> {
 
   Future<void> load() async {
     try {
-      final data = await Api.jobs();
+      final data = (await Api.jobs()).where((j) => j['status'] != 'pending').toList();
       if (mounted) setState(() { jobs = data; failed = false; });
     } catch (_) {
       if (mounted) setState(() => failed = true);
@@ -391,7 +416,7 @@ class _ShellState extends State<Shell> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     Widget body;
     if (tab == 2) {
-      body = AccountTab(onChanged: () => setState(() {}));
+      body = AccountTab(onChanged: load);
     } else if (failed) {
       body = Center(child: FilledButton(onPressed: load, child: const Text('خطا در اتصال. تلاش دوباره')));
     } else if (jobs == null) {
@@ -427,6 +452,20 @@ class _ShellState extends State<Shell> {
   }
 }
 
+String authError(Object e) {
+  final m = '$e'.toLowerCase();
+  if (m.contains('invalid login')) return 'ایمیل یا رمز عبور اشتباه است';
+  if (m.contains('already registered')) return 'این ایمیل قبلاً ثبت‌نام کرده است؛ وارد شوید';
+  if (m.contains('signups not allowed')) return 'ثبت‌نام فعلاً بسته است';
+  if (m.contains('rate limit')) return 'تلاش زیاد بود؛ کمی بعد دوباره امتحان کنید';
+  if (m.contains('password')) return 'رمز عبور ضعیف است؛ رمز دیگری انتخاب کنید';
+  if (m.contains('socket') || m.contains('timeout') || m.contains('clientexception')) {
+    return 'اتصال اینترنت را بررسی کنید';
+  }
+  if (m.contains('email')) return 'ایمیل معتبر نیست';
+  return '$e';
+}
+
 class AccountTab extends StatefulWidget {
   final VoidCallback onChanged;
   const AccountTab({super.key, required this.onChanged});
@@ -435,55 +474,151 @@ class AccountTab extends StatefulWidget {
 }
 
 class _AccountTabState extends State<AccountTab> {
+  final form = GlobalKey<FormState>();
   final name = TextEditingController(), email = TextEditingController(), pass = TextEditingController();
-  bool register = false, busy = false;
+  bool register = false, busy = false, hidden = true;
+  String? error;
+
+  @override
+  void dispose() {
+    name.dispose();
+    email.dispose();
+    pass.dispose();
+    super.dispose();
+  }
 
   Future<void> submit() async {
-    setState(() => busy = true);
+    if (busy || !form.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      busy = true;
+      error = null;
+    });
     try {
-      register
-          ? await Api.signUp(name.text.trim(), email.text.trim(), pass.text)
-          : await Api.signIn(email.text.trim(), pass.text);
+      final mail = latin(email.text.trim()).toLowerCase();
+      if (register) {
+        await Api.signUp(name.text.trim(), mail, pass.text);
+      } else {
+        await Api.signIn(mail, pass.text);
+      }
+      pass.clear();
       widget.onChanged();
     } catch (e) {
-      if (mounted) toast(context, e);
+      error = authError(e);
     }
     if (mounted) setState(() => busy = false);
   }
 
-  Widget field(TextEditingController c, String label, {bool secret = false, bool ltr = true}) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: TextField(
-            controller: c,
-            obscureText: secret,
-            textDirection: ltr ? TextDirection.ltr : null,
-            decoration: InputDecoration(labelText: label)),
+  Future<void> deleteAccount() async {
+    if (!await confirm(context, 'حساب شما برای همیشه حذف شود؟')) return;
+    try {
+      await Api.send('POST', '/rest/v1/rpc/delete_own_account', {});
+      await Api.logout();
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) toast(context, e);
+    }
+  }
+
+  List<Widget> profile() => [
+        const CircleAvatar(radius: 36, child: Icon(Icons.person, size: 36)),
+        const SizedBox(height: 12),
+        Text(Api.user!['user_metadata']?['name'] ?? (Api.admin ? 'مدیر' : 'کاربر'), textAlign: TextAlign.center),
+        Text(Api.user!['email'] ?? '', textAlign: TextAlign.center),
+        Text('کارهای ذخیره‌شده: ${Api.favs.length}', textAlign: TextAlign.center),
+        const SizedBox(height: 16),
+        if (Api.admin) ...[
+          FilledButton.icon(
+              onPressed: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminPage()));
+                widget.onChanged();
+              },
+              icon: const Icon(Icons.dashboard_outlined),
+              label: const Text('پنل مدیریت')),
+          const SizedBox(height: 8),
+        ],
+        OutlinedButton(
+            onPressed: () async {
+              await Api.logout();
+              widget.onChanged();
+            },
+            child: const Text('خروج از حساب')),
+        if (!Api.admin) TextButton(onPressed: deleteAccount, child: const Text('حذف حساب')),
+      ];
+
+  Widget loginForm() => Form(
+        key: form,
+        child: AutofillGroup(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('ورود')),
+                ButtonSegment(value: true, label: Text('ثبت‌نام')),
+              ],
+              selected: {register},
+              onSelectionChanged: busy
+                  ? null
+                  : (s) => setState(() {
+                        register = s.first;
+                        error = null;
+                      }),
+            ),
+            const SizedBox(height: 16),
+            if (register) ...[
+              TextFormField(
+                controller: name,
+                textInputAction: TextInputAction.next,
+                autofillHints: const [AutofillHints.name],
+                decoration: const InputDecoration(labelText: 'نام', prefixIcon: Icon(Icons.person_outline)),
+                validator: (v) => v!.trim().isEmpty ? 'نام را بنویسید' : null,
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextFormField(
+              controller: email,
+              keyboardType: TextInputType.emailAddress,
+              autocorrect: false,
+              textDirection: TextDirection.ltr,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.email],
+              decoration: const InputDecoration(labelText: 'ایمیل', prefixIcon: Icon(Icons.mail_outline)),
+              validator: (v) =>
+                  RegExp(r'^\S+@\S+\.\S+$').hasMatch(latin(v!.trim())) ? null : 'ایمیل را درست بنویسید',
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: pass,
+              obscureText: hidden,
+              textDirection: TextDirection.ltr,
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => submit(),
+              decoration: InputDecoration(
+                labelText: 'رمز عبور',
+                prefixIcon: const Icon(Icons.lock_outline),
+                suffixIcon: IconButton(
+                    icon: Icon(hidden ? Icons.visibility : Icons.visibility_off),
+                    onPressed: () => setState(() => hidden = !hidden)),
+              ),
+              validator: (v) => v!.length < 6 ? 'حداقل ۶ حرف' : null,
+            ),
+            if (error != null)
+              Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: busy ? null : submit,
+              child: busy
+                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(register ? 'ساخت حساب' : 'ورود'),
+            ),
+          ]),
+        ),
       );
 
   @override
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(20), children: [
-        if (Api.user != null) ...[
-          const CircleAvatar(radius: 36, child: Icon(Icons.person, size: 36)),
-          const SizedBox(height: 12),
-          Text(Api.user!['user_metadata']?['name'] ?? (Api.admin ? 'مدیر' : 'کاربر'), textAlign: TextAlign.center),
-          Text(Api.user!['email'] ?? '', textAlign: TextAlign.center),
-          Text('کارهای ذخیره‌شده: ${Api.favs.length}', textAlign: TextAlign.center),
-          const SizedBox(height: 16),
-          OutlinedButton(
-              onPressed: () async {
-                await Api.logout();
-                widget.onChanged();
-              },
-              child: const Text('خروج از حساب')),
-        ] else ...[
-          if (register) field(name, 'نام', ltr: false),
-          field(email, 'ایمیل'),
-          field(pass, 'رمز عبور (حداقل ۶ حرف)', secret: true),
-          FilledButton(onPressed: busy ? null : submit, child: Text(register ? 'ثبت‌نام' : 'ورود')),
-          TextButton(
-              onPressed: () => setState(() => register = !register),
-              child: Text(register ? 'حساب دارم، ورود' : 'حساب ندارم، ثبت‌نام')),
-        ],
+        if (Api.user != null) ...profile() else loginForm(),
         const Divider(height: 40),
         const Text('ظاهر برنامه'),
         const SizedBox(height: 8),
@@ -508,6 +643,12 @@ class DetailPage extends StatefulWidget {
 
 class _DetailPageState extends State<DetailPage> {
   Map get job => widget.job;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Api.admin) Api.send('POST', '/rest/v1/rpc/log_view', {'p_job': job['id']}).catchError((_) => null);
+  }
 
   Future<void> fav() async {
     if (Api.user == null) {
@@ -536,6 +677,38 @@ class _DetailPageState extends State<DetailPage> {
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) toast(context, e);
+    }
+  }
+
+  void contact(Uri u) {
+    setState(() => Api.markCalled(job['id']));
+    openUri(context, u);
+  }
+
+  Future<void> copy() async {
+    await Clipboard.setData(
+        ClipboardData(text: '${job['title']}\n${job['city']}\n${salaryText(job)}\n${job['phone']}'));
+    if (mounted) toast(context, 'متن آگهی کپی شد');
+  }
+
+  Future<void> report() async {
+    if (Api.user == null) {
+      toast(context, 'اول وارد حساب شوید');
+      return;
+    }
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(title: const Text('دلیل گزارش'), children: [
+        for (final r in ['درخواست پول', 'اطلاعات نادرست', 'شماره اشتباه', 'کار قبلاً پر شده'])
+          SimpleDialogOption(onPressed: () => Navigator.pop(c, r), child: Text(r)),
+      ]),
+    );
+    if (reason == null) return;
+    try {
+      await Api.send('POST', '/rest/v1/reports', {'job_id': job['id'], 'reason': reason});
+      if (mounted) toast(context, 'گزارش ثبت شد');
+    } catch (_) {
+      if (mounted) toast(context, 'ثبت نشد. شاید قبلاً گزارش داده‌اید');
     }
   }
 
@@ -569,11 +742,14 @@ class _DetailPageState extends State<DetailPage> {
             tooltip: 'علاقه‌مندی',
             icon: Icon(Api.favs.contains(job['id']) ? Icons.bookmark : Icons.bookmark_border),
             onPressed: fav),
+        IconButton(tooltip: 'کپی آگهی', icon: const Icon(Icons.copy), onPressed: copy),
         if (Api.admin) ...[
           IconButton(
               icon: const Icon(Icons.edit),
-              onPressed: () => Navigator.pushReplacement(
-                  context, MaterialPageRoute(builder: (_) => JobForm(job: job)))),
+              onPressed: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => JobForm(job: job)));
+                if (context.mounted) Navigator.pop(context);
+              }),
           IconButton(icon: const Icon(Icons.delete), onPressed: remove),
         ]
       ]),
@@ -587,15 +763,17 @@ class _DetailPageState extends State<DetailPage> {
         info(Icons.payments, 'حقوق ماهانه', salaryText(job)),
         info(Icons.schedule, 'ساعت کاری', hoursText(job)),
         info(Icons.location_on, 'محل کار', '${job['city']} $address', () => openUri(context, mapUri)),
-        info(Icons.phone, 'شماره کارفرما', '\u200E$phone', () => openUri(context, tel)),
+        info(Icons.phone, 'شماره کارفرما', '\u200E$phone', () => contact(tel)),
         Padding(padding: const EdgeInsets.all(16), child: Text(job['description'])),
         FilledButton.icon(
-            onPressed: () => openUri(context, tel), icon: const Icon(Icons.call), label: const Text('تماس با کارفرما')),
+            onPressed: () => contact(tel), icon: const Icon(Icons.call), label: const Text('تماس با کارفرما')),
         OutlinedButton.icon(
-            onPressed: () => openUri(context, Uri.https('wa.me', '/$wa')),
+            onPressed: () => contact(Uri.https('wa.me', '/$wa')),
             icon: const Icon(Icons.chat),
             label: const Text('پیام در واتساپ')),
         const SizedBox(height: 12),
+        TextButton.icon(
+            onPressed: report, icon: const Icon(Icons.flag_outlined), label: const Text('گزارش آگهی مشکوک')),
         const Text('برای استخدام به هیچ‌کس پول ندهید و مدارک اصلی خود را تحویل ندهید.', textAlign: TextAlign.center),
       ]),
     );
@@ -627,6 +805,7 @@ class _JobFormState extends State<JobForm> {
   late String category = widget.job?['category'] ?? 'سایر';
   late String from = widget.job?['work_from'] ?? '', to = widget.job?['work_to'] ?? '';
   bool busy = false;
+  late bool published = widget.job?['status'] != 'pending';
 
   Future<void> pick(bool start) async {
     final t = await showTimePicker(context: context, initialTime: TimeOfDay(hour: start ? 9 : 18, minute: 0));
@@ -657,6 +836,7 @@ class _JobFormState extends State<JobForm> {
         'work_from': from,
         'work_to': to,
         'trust': trust,
+        'status': published ? 'published' : 'pending',
         'category': category,
       }, widget.job?['id']);
       if (mounted) Navigator.pop(context);
@@ -670,7 +850,7 @@ class _JobFormState extends State<JobForm> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.job == null ? 'افزودن کار' : 'ویرایش کار')),
+        appBar: AppBar(title: Text(widget.job?['id'] == null ? 'افزودن کار' : 'ویرایش کار')),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -706,8 +886,229 @@ class _JobFormState extends State<JobForm> {
               onSelectionChanged: (s) => setState(() => trust = s.first),
             ),
             const SizedBox(height: 20),
+            SwitchListTile(
+                title: const Text('منتشر شود'),
+                value: published,
+                onChanged: (v) => setState(() => published = v)),
             FilledButton(onPressed: busy ? null : save, child: const Text('ذخیره')),
           ]),
         ),
+      );
+}
+
+class ReportsPage extends StatefulWidget {
+  const ReportsPage({super.key});
+  @override
+  State<ReportsPage> createState() => _ReportsPageState();
+}
+
+class _ReportsPageState extends State<ReportsPage> {
+  late Future<dynamic> reports = load();
+
+  Future<dynamic> load() =>
+      Api.send('GET', '/rest/v1/reports?select=id,reason,jobs(*)&order=created_at.desc');
+
+  void reload() {
+    if (mounted) {
+      setState(() {
+        reports = load();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('گزارش‌ها')),
+        body: FutureBuilder<dynamic>(
+          future: reports,
+          builder: (context, snap) {
+            if (snap.hasError) return const EmptyState('خطا در دریافت گزارش‌ها');
+            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            final List list = snap.data;
+            if (list.isEmpty) return const EmptyState('گزارشی نیست');
+            return ListView(padding: const EdgeInsets.all(12), children: [
+              for (final r in list)
+                Card(
+                  child: ListTile(
+                    title: Text(r['jobs']['title']),
+                    subtitle: Text(r['reason']),
+                    onTap: () async {
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) => DetailPage(r['jobs'])));
+                      reload();
+                    },
+                    trailing: IconButton(
+                      tooltip: 'بستن گزارش',
+                      icon: const Icon(Icons.done),
+                      onPressed: () async {
+                        try {
+                          await Api.send('DELETE', '/rest/v1/reports?id=eq.${r['id']}');
+                          reload();
+                        } catch (e) {
+                          if (context.mounted) toast(context, e);
+                        }
+                      },
+                    ),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      );
+}
+
+Map<String, dynamic> parseAd(String text) {
+  final t = latin(text);
+  final phone = RegExp(r'(\+?90[\s-]*|0)?\(?5\d{2}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}').firstMatch(t)?.group(0);
+  final pay = RegExp(r'(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*(TL|₺|لیر)', caseSensitive: false).firstMatch(t)?.group(1);
+  const cities = {
+    'istanbul': 'استانبول', 'ankara': 'آنکارا', 'izmir': 'ازمیر', 'antalya': 'آنتالیا',
+    'bursa': 'بورسا', 'konya': 'قونیه', 'eskisehir': 'اسکی‌شهیر'
+  };
+  final lower = t.replaceAll('İ', 'i').toLowerCase().replaceAll('ş', 's');
+  var city = '';
+  for (final e in cities.entries) {
+    if (lower.contains(e.key) || t.contains(e.value)) {
+      city = e.value;
+      break;
+    }
+  }
+  return {
+    'title': text.trim().split('\n').first,
+    'description': text.trim(),
+    'phone': phone?.trim() ?? '',
+    'city': city,
+    'salary_min': pay == null ? null : int.tryParse(pay.replaceAll(RegExp(r'[.,]'), '')),
+    'status': 'pending',
+  };
+}
+
+class BarChart extends StatelessWidget {
+  final String title, field;
+  final List days;
+  const BarChart(this.title, this.days, this.field, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.tertiary;
+    var top = 1;
+    for (final d in days) {
+      final int v = d[field];
+      if (v > top) top = v;
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            for (final d in days)
+              Expanded(
+                child: Column(children: [
+                  Text('${d[field]}', style: const TextStyle(fontSize: 11)),
+                  Container(
+                    height: 4 + 110 * (d[field] as int) / top,
+                    margin: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+                    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
+                  ),
+                  Text(d['day'], textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 10)),
+                ]),
+              ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+class AdminPage extends StatefulWidget {
+  const AdminPage({super.key});
+  @override
+  State<AdminPage> createState() => _AdminPageState();
+}
+
+class _AdminPageState extends State<AdminPage> {
+  Map? stats;
+  List pending = [];
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final s = await Api.send('POST', '/rest/v1/rpc/admin_stats', {});
+      final p = await Api.send('GET', '/rest/v1/jobs?status=eq.pending&order=created_at.desc');
+      if (mounted) {
+        setState(() {
+          stats = s;
+          pending = p;
+          failed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  Future<void> open(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    if (mounted) load();
+  }
+
+  Future<void> paste() async {
+    final text = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('متن آگهی را بچسبانید'),
+        content: TextField(controller: text, maxLines: 8),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('ساخت پیش‌نویس'))],
+      ),
+    );
+    if (ok != true || text.text.trim().isEmpty || !mounted) return;
+    open(JobForm(job: parseAd(text.text)));
+  }
+
+  Widget number(String label, Object? value) => Expanded(
+        child: Card(
+          child: ListTile(
+            title: Text('$value', style: Theme.of(context).textTheme.headlineMedium),
+            subtitle: Text(label),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('پنل مدیریت')),
+        body: failed
+            ? Center(child: FilledButton(onPressed: load, child: const Text('تلاش دوباره')))
+            : stats == null
+                ? const Center(child: CircularProgressIndicator())
+                : RefreshIndicator(
+                    onRefresh: load,
+                    child: ListView(padding: const EdgeInsets.all(12), children: [
+                      Row(children: [
+                        number('کاربران', stats!['users']),
+                        number('بازدید آگهی‌ها', stats!['views']),
+                      ]),
+                      BarChart('کاربران جدید (۷ روز)', stats!['days'], 'users'),
+                      BarChart('بازدید (۷ روز)', stats!['days'], 'views'),
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                          onPressed: paste,
+                          icon: const Icon(Icons.content_paste),
+                          label: const Text('افزودن از متن آگهی')),
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                          onPressed: () => open(const ReportsPage()), child: const Text('گزارش‌های کاربران')),
+                      Padding(padding: const EdgeInsets.all(12), child: Text('در انتظار بررسی (${pending.length})')),
+                      for (final j in pending) JobCard(j, () => open(DetailPage(j))),
+                    ]),
+                  ),
       );
 }
